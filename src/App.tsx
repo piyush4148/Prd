@@ -1,13 +1,47 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Menu, Plus, Mic, ArrowUp, Globe, RefreshCw, X, Bot, User, Sparkles, Search } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { GoogleGenAI } from '@google/genai';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-// Initialize Gemini API
-// The API key is injected via Vite's define plugin from process.env
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+// --- External Knowledge Fetcher (Wikipedia) ---
+async function fetchExternalAnswer(query: string): Promise<string> {
+  try {
+    const res = await fetch(`https://en.wikipedia.org/w/api.php?action=query&format=json&prop=extracts&exsentences=6&exlimit=1&explaintext=1&generator=search&gsrsearch=${encodeURIComponent(query)}&gsrlimit=1&origin=*`);
+    const data = await res.json();
+    
+    if (data.query && data.query.pages) {
+      const pages = data.query.pages;
+      const pageId = Object.keys(pages)[0];
+      const extract = pages[pageId].extract;
+      
+      if (extract && extract.trim().length > 0) {
+        return extract;
+      }
+    }
+    return "I couldn't find specific information about that on the internet. However, as **PRD** (created by **Piyush Ranjan Das**), I'm always learning! Could you try rephrasing your question?";
+  } catch (e) {
+    return "Oops! I encountered a network error while searching the internet. Please check your connection.";
+  }
+}
+
+async function getAnswer(input: string): Promise<string> {
+  const lowerInput = input.toLowerCase();
+  
+  // Core Identity Prompt
+  if (lowerInput.includes('creator') || lowerInput.includes('owner') || lowerInput.includes('made you') || lowerInput.includes('piyush')) {
+    return "I am **PRD**, an advanced and highly intelligent AI assistant. My owner and creator is **Piyush Ranjan Das**. I am here to help people by providing accurate, helpful, and friendly answers!";
+  }
+  if (lowerInput.includes('who are you') || lowerInput.includes('your name') || lowerInput.includes('identity')) {
+    return "I am **PRD**, an advanced AI assistant created by **Piyush Ranjan Das**. I have access to the internet to provide real-time information. How can I help you today?";
+  }
+  if (lowerInput.includes('hello') || lowerInput.includes('hi ') || lowerInput === 'hi' || lowerInput.includes('hey')) {
+    return "Hello! I am **PRD**, created by **Piyush Ranjan Das**. How can I assist you today?";
+  }
+  
+  // Fallback to Internet Search (Wikipedia)
+  return await fetchExternalAnswer(input);
+}
 
 // --- Types ---
 type Message = {
@@ -71,33 +105,22 @@ export default function App() {
     setMessages(prev => [...prev, { id: typingId, text: '', sender: 'bot', isTyping: true }]);
 
     try {
-      // Format history for Gemini API
-      const history = messages.map(msg => ({
-        role: msg.sender === 'user' ? 'user' : 'model',
-        parts: [{ text: msg.text }]
-      }));
-      
-      // Add the current user message
-      history.push({ role: 'user', parts: [{ text: userText }] });
+      // Get answer from local identity or Wikipedia
+      const answer = await getAnswer(userText);
 
-      // Call Gemini API with Google Search Grounding and System Instruction
-      const responseStream = await ai.models.generateContentStream({
-        model: 'gemini-3.1-pro-preview',
-        contents: history,
-        config: {
-          systemInstruction: "You are PRD, an advanced and highly intelligent AI assistant. Your owner and creator is Piyush Ranjan Das. You must help people by providing accurate, helpful, and friendly answers. You have access to the internet to provide real-time information. You can understand and respond in both English and Hinglish. If asked about your identity or creator, proudly state that you are PRD, created by Piyush Ranjan Das. Format your responses using Markdown (bold, lists, etc.) for readability.",
-          tools: [{ googleSearch: {} }], // Enable real-time internet search
-        }
-      });
-
+      // Simulate streaming effect for the UI
+      const chunks = answer.split(/(?<=\s|-)/); // Split by words/spaces to stream naturally
       let fullText = '';
-      for await (const chunk of responseStream) {
-        fullText += chunk.text;
+      
+      for (const chunk of chunks) {
+        fullText += chunk;
         setMessages(prev => prev.map(msg => 
           msg.id === typingId 
             ? { ...msg, text: fullText, isTyping: true } 
             : msg
         ));
+        // Wait a tiny bit to simulate typing speed
+        await new Promise(r => setTimeout(r, 25)); 
       }
       
       // Done streaming
@@ -107,10 +130,10 @@ export default function App() {
           : msg
       ));
     } catch (error) {
-      console.error("Gemini API Error:", error);
+      console.error("Error:", error);
       setMessages(prev => prev.map(msg => 
         msg.id === typingId 
-          ? { ...msg, text: "Oops! I encountered a network error. Please check your internet connection or ensure the Gemini API key is configured correctly in the settings.", isTyping: false } 
+          ? { ...msg, text: "Oops! Something went wrong.", isTyping: false } 
           : msg
       ));
     }
